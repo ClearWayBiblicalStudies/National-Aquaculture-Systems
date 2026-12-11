@@ -1,10 +1,10 @@
-const operators = [
+let operators = [
   { id: 'tideway', name: 'Tideway Shellfish Co.', region: 'Maine', description: 'A fictional shellfish operator with a connected lease, hatchery, and processing facility.' },
   { id: 'blue-current', name: 'Blue Current Aquaculture', region: 'Washington', description: 'A fictional operator illustrating a regional network of leases and registrations.' },
   { id: 'marshline', name: 'Marshline Oyster Works', region: 'Louisiana', description: 'A fictional oyster operator connecting growing and processing activity along the Gulf.' }
 ];
 
-const records = [
+let records = [
   { id: 't1', name: 'North Reach Lease', type: 'Lease', operator: 'tideway', place: 'Casco Bay, Maine', lat: 43.76, lon: -69.95 },
   { id: 't2', name: 'Tideway Hatchery', type: 'Hatchery', operator: 'tideway', place: 'Portland, Maine', lat: 43.66, lon: -70.25 },
   { id: 't3', name: 'Harbor Processing', type: 'Processing', operator: 'tideway', place: 'Portsmouth, New Hampshire', lat: 43.07, lon: -70.76 },
@@ -15,7 +15,7 @@ const records = [
   { id: 'm2', name: 'Marshline Processing', type: 'Processing', operator: 'marshline', place: 'Houma, Louisiana', lat: 29.59, lon: -90.72 }
 ];
 
-const activity = [
+let activity = [
   { date: '2025-03-18', operator: 'tideway', text: 'North Reach Lease added to the operator footprint.', label: 'LEASE ADDED' },
   { date: '2024-10-04', operator: 'blue-current', text: 'West Sound Lease added to the operator footprint.', label: 'LEASE ADDED' },
   { date: '2023-06-12', operator: 'marshline', text: 'Marshline Processing connected to the operator.', label: 'FACILITY CONNECTED' }
@@ -30,8 +30,10 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 }
 
+const FALLBACK_OPERATOR = { id: '', name: 'Unknown operator', region: '', description: '' };
+
 function operatorFor(record) {
-  return operators.find(operator => operator.id === record.operator);
+  return operators.find(operator => operator.id === record.operator) || FALLBACK_OPERATOR;
 }
 
 function matchingRecords() {
@@ -95,5 +97,47 @@ document.addEventListener('keydown', event => {
     search.focus();
   }
 });
-byId('activity').innerHTML = activity.map(item => `<div class="activity-row"><div class="activity-date">${escapeHtml(item.date.slice(0, 4))}<span>${escapeHtml(item.date.slice(5))}</span></div><div><span class="activity-tag">${escapeHtml(item.label)}</span><p>${escapeHtml(item.text)}</p><small>${escapeHtml(operators.find(operator => operator.id === item.operator).name)} · FICTIONAL</small></div><span class="activity-arrow">↗</span></div>`).join('');
-render();
+function renderActivity() {
+  byId('activity').innerHTML = activity.map(item => `<div class="activity-row"><div class="activity-date">${escapeHtml(item.date.slice(0, 4))}<span>${escapeHtml(item.date.slice(5))}</span></div><div><span class="activity-tag">${escapeHtml(item.label)}</span><p>${escapeHtml(item.text)}</p><small>${escapeHtml(operatorFor(item).name)} · FICTIONAL</small></div><span class="activity-arrow">↗</span></div>`).join('');
+}
+
+function renderAll() {
+  renderActivity();
+  render();
+}
+
+// Optional live data: set window.NAS_SUPABASE = { url, anonKey } in config.js.
+async function startSupabaseSync() {
+  const config = window.NAS_SUPABASE;
+  if (!config || !config.url || !config.anonKey || !window.supabase) return;
+  const client = window.supabase.createClient(config.url, config.anonKey);
+  const tables = { operators: 'operators', records: 'records', activity: 'activity' };
+  const state = { operators, records, activity };
+  const sorters = { activity: (a, b) => String(b.date).localeCompare(String(a.date)) };
+
+  async function load(key) {
+    const { data, error } = await client.from(tables[key]).select('*');
+    if (error) { console.warn(`Supabase load failed for ${key}:`, error.message); return false; }
+    state[key] = sorters[key] ? data.sort(sorters[key]) : data;
+    return true;
+  }
+
+  function apply() {
+    ({ operators, records, activity } = state);
+    renderAll();
+  }
+
+  const loaded = await Promise.all(Object.keys(tables).map(load));
+  if (loaded.every(Boolean)) apply();
+
+  const channel = client.channel('nas-live');
+  Object.keys(tables).forEach(key => {
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: tables[key] }, async () => {
+      if (await load(key)) apply();
+    });
+  });
+  channel.subscribe();
+}
+
+renderAll();
+startSupabaseSync();
