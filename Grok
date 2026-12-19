@@ -1,0 +1,15 @@
+name: Grok PR Review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: 0xr3ngar/grok-build-review-action@v1.0.2
+        with:
+          grok_auth_json: ${{ secrets.GROK_AUTH_JSON }}
